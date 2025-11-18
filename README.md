@@ -1,2 +1,6 @@
-# SyntheticEEG
-A Statistical Approach for Synthetic EEG Data Generation
+# A Statistical Approach for Synthetic EEG Data Generation
+
+Gideon Vos, Maryam Ebrahimpour, Liza van Eijk, Zoltan Sarnyai, Mostafa Rahimi Azghadi
+
+
+Large, high-quality EEG datasets remain difficult to obtain due to the cost, time burden, and privacy constraints associated with EEG acquisition. To address these challenges, we propose a transparent, statistically grounded method for generating synthetic EEG data that preserves the distributional, correlational, and structural properties of real recordings. Using three EEG datasets spanning stress, cognitive tasks, and mental workload, we derived region-wise power spectral density features and generated synthetic samples via correlation-guided interpolation with controlled noise injection. A multi-stage validation framework, including kernel density estimation, correlation structure comparison, participation ratio analysis, machine-learning–based distinguishability tests, and PERMANOVA demonstrated high fidelity between synthetic and original data. Synthetic datasets were statistically indistinguishable from real recordings for three of four experiments, and classification models performed at chance when discriminating real from synthetic samples. The proposed method retained inter-feature relationships and intrinsic data complexity while avoiding the computational cost and mode-collapse tendencies of deep generative models. This work provides an interpretable and scalable approach for privacy-preserving EEG data augmentation, supporting broader access to high-quality EEG resources for machine learning and neuroscience research.
