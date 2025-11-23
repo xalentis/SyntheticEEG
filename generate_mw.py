@@ -45,7 +45,7 @@ COLOR_SYNTHETIC = "deepskyblue"
 CMAP_BLUE = "Blues"
 
 N_SYNTHETIC_SAMPLES = 70
-SYNTHESIS_CORR_THRESHOLD = 0.8
+SYNTHESIS_CORR_THRESHOLD = 0.2
 SYNTHESIS_NOISE_LEVEL = 0.05
 
 RF_PARAMS = {
@@ -104,7 +104,6 @@ def load_and_aggregate_mw_data(filepath: str, dataset_type: str) -> pd.DataFrame
 
 
 def generate_synthetic_sample(s1: np.ndarray, s2: np.ndarray, noise_level: float) -> np.ndarray:
-    """Creates a new sample via interpolation and noise injection."""
     interpolation_factor = np.random.uniform(0.3, 0.7)
     new_sample = s1 + (s2 - s1) * interpolation_factor
 
@@ -225,14 +224,84 @@ def plot_distribution_comparison(original_df: pd.DataFrame, synthetic_df: pd.Dat
 
 
 def compare_correlation_matrices(original_df: pd.DataFrame, synthetic_df: pd.DataFrame, label_cols: list, file_suffix: str):
-    cm_orig = original_df.drop(columns=label_cols).corr(method="spearman")
-    cm_synth = synthetic_df.drop(columns=label_cols).corr(method="spearman")
+
+    def get_matrix_similarity(df1, df2, description):
+        c1 = df1.corr(method="spearman")
+        c2 = df2.corr(method="spearman")
+        
+        if c1.empty or c2.empty:
+            return None
+
+        c2 = c2.reindex(index=c1.index, columns=c1.columns)
+        inds = np.triu_indices_from(c1, k=1)
+        vec1 = c1.values[inds]
+        vec2 = c2.values[inds]
+        if len(vec1) > 1:
+            valid_mask = np.isfinite(vec1) & np.isfinite(vec2)
+            if np.sum(valid_mask) > 1:
+                r, p = pearsonr(vec1[valid_mask], vec2[valid_mask])
+                diff_norm = norm(c1.fillna(0) - c2.fillna(0), "fro")
+                return {
+                    "Subset": description,
+                    "Matrix Correlation (r)": round(r, 4),
+                    "P-Value": round(p, 4),
+                    "Frobenius Diff": round(diff_norm, 4),
+                    "N_Features": c1.shape[0]
+                }
+        return None
+
+    metrics = []
+    feats_orig = original_df.drop(columns=label_cols, errors='ignore')
+    feats_synth = synthetic_df.drop(columns=label_cols, errors='ignore')
+    metrics.append(get_matrix_similarity(
+        feats_orig, 
+        feats_synth, 
+        "Overall Dataset"
+    ))
+    for target_col in label_cols:
+        if target_col in original_df.columns:
+            unique_vals = original_df[target_col].unique()
+            if len(unique_vals) < 20: 
+                for cls in unique_vals:
+                    # Filter data by class
+                    sub_orig = original_df[original_df[target_col] == cls].drop(columns=label_cols, errors='ignore')
+                    sub_synth = synthetic_df[synthetic_df[target_col] == cls].drop(columns=label_cols, errors='ignore')
+                    
+                    metrics.append(get_matrix_similarity(
+                        sub_orig, 
+                        sub_synth, 
+                        f"Label: {target_col} | Class: {cls}"
+                    ))
+
+    all_feat_cols = feats_orig.columns.tolist()
+    bands = sorted(list(set([c.split()[0] for c in all_feat_cols if isinstance(c, str) and " " in c])))
+    
+    for band in bands:
+        band_cols = [c for c in all_feat_cols if c.startswith(band)]
+        if len(band_cols) > 1:
+            metrics.append(get_matrix_similarity(
+                feats_orig[band_cols], 
+                feats_synth[band_cols], 
+                f"Band: {band}"
+            ))
+    metrics_df = pd.DataFrame([m for m in metrics if m is not None])
+    
+    print(f"QUANTITATIVE EVALUATION: {file_suffix}")
+    print("Metric: Pearson correlation between Original vs Synthetic correlation matrices")
+    if not metrics_df.empty:
+        print(metrics_df.to_string(index=False))
+        # Save table to CSV using the suffix
+        csv_name = f"correlation_metrics_{file_suffix}.csv"
+        metrics_df.to_csv(csv_name, index=False)
+        print(f"\nMetrics saved to: {csv_name}")
+    else:
+        print("No metrics calculated.")
+
+    cm_orig = feats_orig.corr(method="spearman")
+    cm_synth = feats_synth.corr(method="spearman")
+    global_r = metrics[0]['Matrix Correlation (r)'] if metrics else "N/A"
     diff_norm = norm(cm_orig - cm_synth, "fro")
-    orig_flat = cm_orig.values[np.triu_indices_from(cm_orig, k=1)]
-    synth_flat = cm_synth.values[np.triu_indices_from(cm_synth, k=1)]
-    matrix_corr, p_val = pearsonr(orig_flat, synth_flat)
     print(f"  Frobenius Norm of Difference Matrix ({file_suffix}): {diff_norm:.4f}")
-    print(f"  Pearson r of flattened matrices ({file_suffix}): {matrix_corr:.4f} (p={p_val:.2e})")
 
     fig, axes = plt.subplots(
         1, 
@@ -252,6 +321,7 @@ def compare_correlation_matrices(original_df: pd.DataFrame, synthetic_df: pd.Dat
 
     sns.heatmap(cm_orig, ax=axes[0], cbar=False, **common_params)
     axes[0].set_title(f"Original Data Correlation ({file_suffix})", fontweight="bold", color="black")
+    
     sns.heatmap(
         cm_synth, 
         ax=axes[1], 
@@ -261,7 +331,11 @@ def compare_correlation_matrices(original_df: pd.DataFrame, synthetic_df: pd.Dat
     )
     
     axes[1].set_title("Synthetic Data Correlation", fontweight="bold", color="black")
-    plt.suptitle(f"Spearman Correlation Matrix Comparison ({file_suffix})", fontsize=16, y=1.0)
+    plt.suptitle(
+        f"Spearman Correlation Matrix Comparison ({file_suffix})\nGlobal Matrix Correlation: r={global_r}", 
+        fontsize=16, 
+        y=1.02
+    )
     plt.tight_layout()
     plt.savefig(f"correlation_comparison_{file_suffix}.png", dpi=300, bbox_inches="tight")
 

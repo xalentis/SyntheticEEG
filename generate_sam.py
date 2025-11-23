@@ -49,6 +49,8 @@ OUTPUT_SYNTHETIC_AGG = "Synthetic_Aggregated_SAM.csv"
 FILE_SUFFIX = "SAM"
 
 N_SYNTHETIC_SAMPLES = 70
+SYNTHESIS_CORR_THRESHOLD = 0.2 
+SYNTHESIS_NOISE_LEVEL = 0.05
 RF_PARAMS = {
     "n_estimators": 100,
     "max_depth": 8,
@@ -94,24 +96,60 @@ def load_and_aggregate_data(filepath: str) -> pd.DataFrame:
     return agg_df
 
 
+def generate_synthetic_sample(s1: np.ndarray, s2: np.ndarray, noise_level: float) -> np.ndarray:
+    interpolation_factor = np.random.uniform(0.3, 0.7)
+    new_sample = s1 + (s2 - s1) * interpolation_factor
+    noise = (
+        np.random.normal(0, 1, new_sample.shape)
+        * np.std(np.vstack((s1, s2)), axis=0)
+        * noise_level
+    )
+    synthetic_sample = new_sample + noise
+    return synthetic_sample
+
+
 def create_synthetic_dataset(original_df: pd.DataFrame, n_samples: int, task_cols: list) -> pd.DataFrame:
-    original_data = original_df.values
-    mean_vector = np.mean(original_data, axis=0)
-    cov_matrix = np.cov(original_data, rowvar=False)
+    meta_cols = ["Stress", "Trial"] + task_cols
+    existing_meta_cols = [c for c in meta_cols if c in original_df.columns]
+    
+    features_df = original_df.drop(columns=existing_meta_cols)
+    scaler = StandardScaler().fit(features_df)
+    features_norm = scaler.transform(features_df)
+    corr_matrix = np.corrcoef(features_norm)
+    np.fill_diagonal(corr_matrix, 0)
+    highly_corr_pairs = np.argwhere(corr_matrix > SYNTHESIS_CORR_THRESHOLD)
+    
+    if len(highly_corr_pairs) == 0:
+        raise ValueError(f"No pairs found with correlation > {SYNTHESIS_CORR_THRESHOLD}")
 
-    jitter = 1e-6 * np.eye(cov_matrix.shape[0])
-    cov_matrix_jittered = cov_matrix + jitter
+    synthetic_samples = []
+    synthetic_meta = []
 
-    synthetic_data = np.random.multivariate_normal(mean_vector, cov_matrix_jittered, n_samples)
-    synthetic_df = pd.DataFrame(synthetic_data, columns=original_df.columns)
-    synthetic_df['Stress'] = synthetic_df['Stress'].clip(lower=0)
-    synthetic_df['Trial'] = synthetic_df['Trial'].round().clip(lower=1, upper=3).astype(int)
+    for _ in range(n_samples):
+        # Pick a random correlated pair
+        idx1, idx2 = highly_corr_pairs[np.random.randint(len(highly_corr_pairs))]
+        
+        sample1 = features_norm[idx1]
+        sample2 = features_norm[idx2]
+        
+        # Generate synthetic EEG features
+        new_norm_sample = generate_synthetic_sample(
+            sample1, sample2, SYNTHESIS_NOISE_LEVEL
+        )
+        synthetic_samples.append(new_norm_sample)
+        parent_idx = idx1 if np.random.rand() > 0.5 else idx2
+        synthetic_meta.append(original_df.iloc[parent_idx][existing_meta_cols].values)
 
-    task_values = synthetic_df[task_cols].values
-    argmax_indices = np.argmax(task_values, axis=1)
-    processed_tasks = np.zeros_like(task_values)
-    processed_tasks[np.arange(len(task_values)), argmax_indices] = 1
-    synthetic_df[task_cols] = processed_tasks.astype(int)
+    synthetic_features = scaler.inverse_transform(np.array(synthetic_samples))
+    synthetic_df = pd.DataFrame(synthetic_features, columns=features_df.columns)
+    meta_df = pd.DataFrame(synthetic_meta, columns=existing_meta_cols)
+    synthetic_df = pd.concat([synthetic_df, meta_df], axis=1)
+    if "Trial" in synthetic_df.columns:
+        synthetic_df["Trial"] = synthetic_df["Trial"].astype(int)
+    for task in task_cols:
+        if task in synthetic_df.columns:
+            synthetic_df[task] = synthetic_df[task].astype(int)
+
     return synthetic_df
 
 
@@ -172,18 +210,91 @@ def plot_distribution_comparison(original_df: pd.DataFrame, synthetic_df: pd.Dat
 
 
 def compare_correlation_matrices(original_df: pd.DataFrame, synthetic_df: pd.DataFrame):
-    cm_orig = original_df.corr(method="spearman")
-    cm_synth = synthetic_df.corr(method="spearman")
+    potential_labels = ["Stress", "Condition", "Label", "Class", "Arousal", "Valence", "Dominance"]
+    label_col = next((c for c in potential_labels if c in original_df.columns), None)
 
-    # frobenius norm of the difference
-    diff_norm = norm(cm_orig - cm_synth, "fro")
-    print(f"  Frobenius Norm of Difference Matrix: {diff_norm:.4f}")
+    if label_col is None:
+        if original_df.iloc[:, -1].dtype in ['object', 'int64']:
+             label_col = original_df.columns[-1]
 
-    # pearson correlation of the flattened upper triangles
-    orig_flat = cm_orig.values[np.triu_indices_from(cm_orig, k=1)]
-    synth_flat = cm_synth.values[np.triu_indices_from(cm_synth, k=1)]
-    matrix_corr, p_val = pearsonr(orig_flat, synth_flat)
-    print(f"  Pearson r of flattened matrices: {matrix_corr:.4f} (p={p_val:.2e})")
+    def get_matrix_similarity(df1, df2, description):
+        numerics = ['int16', 'int32', 'int64', 'float16', 'float32', 'float64']
+        df1_num = df1.select_dtypes(include=numerics)
+        df2_num = df2.select_dtypes(include=numerics)
+        c1 = df1_num.corr(method="spearman")
+        c2 = df2_num.corr(method="spearman")
+        
+        if c1.empty or c2.empty:
+            return None
+
+        c2 = c2.reindex(index=c1.index, columns=c1.columns)
+        inds = np.triu_indices_from(c1, k=1)
+        vec1 = c1.values[inds]
+        vec2 = c2.values[inds]
+
+        if len(vec1) > 1:
+            valid_idx = np.isfinite(vec1) & np.isfinite(vec2)
+            if np.sum(valid_idx) > 1:
+                r, p = pearsonr(vec1[valid_idx], vec2[valid_idx])
+                diff_norm = norm(c1.fillna(0) - c2.fillna(0), "fro")
+                return {
+                    "Subset": description,
+                    "Matrix Correlation (r)": round(r, 4),
+                    "P-Value": round(p, 4),
+                    "Frobenius Diff": round(diff_norm, 4),
+                    "N_Features": c1.shape[0]
+                }
+        return None
+
+    metrics = []
+    feats_orig = original_df.drop(columns=[label_col]) if label_col else original_df
+    feats_synth = synthetic_df.drop(columns=[label_col]) if label_col else synthetic_df
+
+    metrics.append(get_matrix_similarity(
+        feats_orig, 
+        feats_synth, 
+        "Overall Dataset"
+    ))
+
+    if label_col:
+        classes = original_df[label_col].unique()
+        for cls in classes:
+            sub_orig = original_df[original_df[label_col] == cls].drop(columns=[label_col])
+            sub_synth = synthetic_df[synthetic_df[label_col] == cls].drop(columns=[label_col])
+            
+            metrics.append(get_matrix_similarity(
+                sub_orig, 
+                sub_synth, 
+                f"Class: {cls}"
+            ))
+
+    all_cols = feats_orig.columns.tolist()
+    bands = sorted(list(set([c.split()[0] for c in all_cols if isinstance(c, str) and " " in c])))
+    
+    for band in bands:
+        band_cols = [c for c in all_cols if c.startswith(band)]
+        if len(band_cols) > 1:
+            metrics.append(get_matrix_similarity(
+                feats_orig[band_cols], 
+                feats_synth[band_cols], 
+                f"Band: {band}"
+            ))
+
+    metrics_df = pd.DataFrame([m for m in metrics if m is not None])
+    print("QUANTITATIVE EVALUATION OF SYNTHETIC DATA FIDELITY (SAM)")
+    print("Metric: Pearson correlation between Original vs Synthetic correlation matrices")
+    if label_col:
+        print(f"Target Column Identified: {label_col}")
+    if not metrics_df.empty:
+        print(metrics_df.to_string(index=False))
+        metrics_df.to_csv("correlation_similarity_metrics_SAM.csv", index=False)
+    else:
+        print("Could not calculate metrics (insufficient data or constant columns).")
+
+    cm_orig = feats_orig.corr(method="spearman")
+    cm_synth = feats_synth.corr(method="spearman")
+    cm_synth = cm_synth.reindex(index=cm_orig.index, columns=cm_orig.columns)
+    global_r = metrics[0]['Matrix Correlation (r)'] if metrics else "N/A"
 
     fig, axes = plt.subplots(
         1, 
@@ -203,6 +314,7 @@ def compare_correlation_matrices(original_df: pd.DataFrame, synthetic_df: pd.Dat
 
     sns.heatmap(cm_orig, ax=axes[0], cbar=False, **common_params)
     axes[0].set_title("Original Data Correlation (SAM)", fontweight="bold", color="black")
+    
     sns.heatmap(
         cm_synth, 
         ax=axes[1], 
@@ -210,11 +322,11 @@ def compare_correlation_matrices(original_df: pd.DataFrame, synthetic_df: pd.Dat
         cbar=True,        
         **common_params
     )
-    
     axes[1].set_title("Synthetic Data Correlation", fontweight="bold", color="black")
-    plt.suptitle("Spearman Correlation Matrix Comparison", fontsize=16, y=1.0)
+    
+    plt.suptitle(f"Spearman Correlation Matrix Comparison (SAM)\nGlobal Matrix Correlation: r={global_r}", fontsize=16, y=1.02)
     plt.tight_layout()
-    plt.savefig("correlation_comparison.png", dpi=300, bbox_inches="tight")
+    plt.savefig("correlation_comparison_sam.png", dpi=300, bbox_inches="tight")
 
 
 def perform_dimensionality_analysis(original_df: pd.DataFrame, synthetic_df: pd.DataFrame, label_cols: list):

@@ -21,6 +21,7 @@ from numpy.linalg import norm
 import pingouin
 import skbio.stats.distance
 from scipy.spatial.distance import pdist, squareform
+import mne
 
 
 warnings.filterwarnings("ignore", category=FutureWarning)
@@ -48,7 +49,7 @@ INPUT_FILE = "Original_Dataset_Stress.csv"
 OUTPUT_ORIGINAL_AGG = "Original_Aggregated_Stress.csv"
 OUTPUT_SYNTHETIC_AGG = "Synthetic_Aggregated_Stress.csv"
 N_SYNTHETIC_SAMPLES = 70
-SYNTHESIS_CORR_THRESHOLD = (0.8) # min correlation between pairs to use for interpolation
+SYNTHESIS_CORR_THRESHOLD = (0.2) # min correlation between pairs to use for interpolation
 SYNTHESIS_NOISE_LEVEL = 0.05  # multiplier for gaussian noise
 
 RF_PARAMS = {
@@ -240,19 +241,66 @@ def plot_distribution_comparison(original_df: pd.DataFrame, synthetic_df: pd.Dat
 
 
 def compare_correlation_matrices(original_df: pd.DataFrame, synthetic_df: pd.DataFrame):
-    cm_orig = original_df.corr(method="spearman")
-    cm_synth = synthetic_df.corr(method="spearman")
+    def get_matrix_similarity(df1, df2, description):
+        c1 = df1.corr(method="spearman")
+        c2 = df2.corr(method="spearman")
+        c2 = c2.reindex(index=c1.index, columns=c1.columns)
+        inds = np.triu_indices_from(c1, k=1)
+        vec1 = c1.values[inds]
+        vec2 = c2.values[inds]
+        
+        if len(vec1) > 1:
+            r, p = pearsonr(vec1, vec2)
+            diff_norm = norm(c1 - c2, "fro")
+            return {
+                "Subset": description,
+                "Matrix Correlation (r)": round(r, 4),
+                "P-Value": round(p, 4),
+                "Frobenius Diff": round(diff_norm, 4),
+                "N_Features": c1.shape[0]
+            }
+        return None
+
+    metrics = []
+    metrics.append(get_matrix_similarity(
+        original_df.drop(columns=["Stress"]), 
+        synthetic_df.drop(columns=["Stress"]), 
+        "Overall Dataset"
+    ))
+
+    classes = original_df["Stress"].unique()
+    for cls in classes:
+        sub_orig = original_df[original_df["Stress"] == cls].drop(columns=["Stress"])
+        sub_synth = synthetic_df[synthetic_df["Stress"] == cls].drop(columns=["Stress"])
+        
+        metrics.append(get_matrix_similarity(
+            sub_orig, 
+            sub_synth, 
+            f"Class: {cls}"
+        ))
+
+    all_cols = [c for c in original_df.columns if c != "Stress"]
+    bands = sorted(list(set([c.split()[0] for c in all_cols])))
+    
+    for band in bands:
+        band_cols = [c for c in all_cols if c.startswith(band)]
+        
+        if len(band_cols) > 1:
+            metrics.append(get_matrix_similarity(
+                original_df[band_cols], 
+                synthetic_df[band_cols], 
+                f"Band: {band}"
+            ))
+
+    metrics_df = pd.DataFrame([m for m in metrics if m is not None])
+    print("QUANTITATIVE EVALUATION OF SYNTHETIC DATA FIDELITY")
+    print("Metric: Pearson correlation between Original vs Synthetic correlation matrices")
+    print(metrics_df.to_string(index=False))
+
+    metrics_df.to_csv("correlation_similarity_metrics.csv", index=False)
+    cm_orig = original_df.drop(columns=["Stress"]).corr(method="spearman")
+    cm_synth = synthetic_df.drop(columns=["Stress"]).corr(method="spearman")
     cm_synth = cm_synth.reindex(index=cm_orig.index, columns=cm_orig.columns)
-
-    # frobenius norm of the difference
-    diff_norm = norm(cm_orig - cm_synth, "fro")
-    print(f"  Frobenius Norm of Difference Matrix: {diff_norm:.4f}")
-
-    # pearson correlation of the flattened upper triangles
-    orig_flat = cm_orig.values[np.triu_indices_from(cm_orig, k=1)]
-    synth_flat = cm_synth.values[np.triu_indices_from(cm_synth, k=1)]
-    matrix_corr, p_val = pearsonr(orig_flat, synth_flat)
-    print(f"  Pearson r of flattened matrices: {matrix_corr:.4f} (p={p_val:.2e})")
 
     fig, axes = plt.subplots(
         1, 
@@ -271,7 +319,7 @@ def compare_correlation_matrices(original_df: pd.DataFrame, synthetic_df: pd.Dat
     }
 
     sns.heatmap(cm_orig, ax=axes[0], cbar=False, **common_params)
-    axes[0].set_title("Original Data Correlation (Stress)", fontweight="bold", color="black")
+    axes[0].set_title("Original Data Correlation", fontweight="bold", color="black")
     sns.heatmap(
         cm_synth, 
         ax=axes[1], 
@@ -281,12 +329,102 @@ def compare_correlation_matrices(original_df: pd.DataFrame, synthetic_df: pd.Dat
     )
     
     axes[1].set_title("Synthetic Data Correlation", fontweight="bold", color="black")
-    plt.suptitle("Spearman Correlation Matrix Comparison", fontsize=16, y=1.0)
+    plt.suptitle(f"Correlation Matrix Comparison\nGlobal Matrix Correlation: r={metrics[0]['Matrix Correlation (r)']}", fontsize=16, y=1.02)
     plt.tight_layout()
     plt.savefig("correlation_comparison.png", dpi=300, bbox_inches="tight")
 
 
+def plot_topomap_comparison(original_df: pd.DataFrame, synthetic_df: pd.DataFrame):
+    region_map = {
+        "Frontal": "Fz",
+        "Central": "Cz",
+        "Parietal": "Pz",
+        "Occipital": "Oz"
+    }
+
+    ch_names = list(region_map.values())
+    sfreq = 1000  # Dummy sampling freq, irrelevant for plotting topography
+    info = mne.create_info(ch_names, sfreq, ch_types="eeg")
+    montage = mne.channels.make_standard_montage("standard_1020")
+    info.set_montage(montage)
+    features = [c for c in original_df.columns if c != "Stress"]
+    bands = sorted(list(set([f.split()[0] for f in features])))
+    n_bands = len(bands)
+    fig, axes = plt.subplots(2, n_bands, figsize=(3 * n_bands, 6))
+    plt.suptitle("Topographic Power Distribution: Original vs. Synthetic", 
+                 fontsize=16, fontweight="bold", y=1.05)
+    
+    for i, band in enumerate(bands):
+        band_cols = [c for c in original_df.columns if c.startswith(band)]
+        orig_vals = []
+        synth_vals = []
+        
+        for region, ch_name in region_map.items():
+            col_name = f"{band} {region}"
+            if col_name in original_df.columns:
+                orig_vals.append(original_df[col_name].mean())
+                synth_vals.append(synthetic_df[col_name].mean())
+            else:
+                print(f"Warning: Column {col_name} not found.")
+                orig_vals.append(0)
+                synth_vals.append(0)
+        
+        orig_data = np.array(orig_vals)
+        synth_data = np.array(synth_vals)
+        vmin = min(orig_data.min(), synth_data.min())
+        vmax = max(orig_data.max(), synth_data.max())
+        ax_orig = axes[0, i]
+        im_orig, _ = mne.viz.plot_topomap(
+            orig_data, 
+            info, 
+            axes=ax_orig, 
+            show=False, 
+            vlim=(vmin, vmax),
+            cmap="RdBu_r",
+            contours=0,
+            sensors=True
+        )
+        ax_orig.set_title(f"Original: {band}", fontweight="bold")
+        
+        ax_synth = axes[1, i]
+        im_synth, _ = mne.viz.plot_topomap(
+            synth_data, 
+            info, 
+            axes=ax_synth, 
+            show=False, 
+            vlim=(vmin, vmax),
+            cmap="RdBu_r",
+            contours=0,
+            sensors=True
+        )
+        ax_synth.set_title(f"Synthetic: {band}", fontweight="bold")
+
+
+    plt.tight_layout()
+    plt.savefig("topographic_comparison.png", dpi=300, bbox_inches="tight")
+
+
 def perform_dimensionality_analysis(original_df: pd.DataFrame, synthetic_df: pd.DataFrame):
+    def get_pca_stats(df, name):
+        features = df.drop(columns=[c for c in df.columns if c in ["Stress", "Condition", "Label"]])
+        scaler = StandardScaler()
+        features_scaled = scaler.fit_transform(features)
+        pca = PCA(n_components=None, random_state=42)
+        pca.fit(features_scaled)
+        
+        eigenvals = pca.explained_variance_
+        pr = (np.sum(eigenvals) ** 2) / np.sum(eigenvals**2)
+        cumsum = np.cumsum(pca.explained_variance_ratio_)
+        d90 = np.argmax(cumsum >= 0.90) + 1
+        
+        print(f"--- {name} Dimensionality ---")
+        print(f"  Effective Dimensionality (PR): {pr:.2f}")
+        print(f"  Components for 90% Variance: {d90} / {features.shape[1]}")
+        return eigenvals, pr
+
+    eig_orig, pr_orig = get_pca_stats(original_df, "Original Data")
+    eig_synth, pr_synth = get_pca_stats(synthetic_df, "Synthetic Data")
+    
     def get_pca_analysis(df, title):
         features = df.drop(columns="Stress")
         scaler = StandardScaler()
@@ -460,6 +598,7 @@ def main():
     original_agg_df.to_csv(OUTPUT_ORIGINAL_AGG, index=False)
     synthetic_agg_df.to_csv(OUTPUT_SYNTHETIC_AGG, index=False)
 
+    plot_topomap_comparison(original_agg_df, synthetic_agg_df)
     plot_distribution_comparison(original_agg_df, synthetic_agg_df)
     compare_correlation_matrices(original_agg_df, synthetic_agg_df)
     perform_dimensionality_analysis(original_agg_df, synthetic_agg_df)
