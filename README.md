@@ -51,8 +51,7 @@ The scripts depend on the following directory layout at your project root:
 ```
 /Project_Root
 │
-├── /E4                   # Required for make_simple_stress_model.py
-├── /EEGStress            # Required for make_stress_model.py
+├── /EDMA                 # Required for make_stress_model.py
 ├── /FAS                  # Required for make_fatigue_model.py
 ├── /MentalWorkloadEEG    # Required for preprocess_mw1.py & preprocess_mw2.py
 ├── /WAUC                 # Required for make_workload_model.py
@@ -70,25 +69,16 @@ Run the scripts in the order below to ensure all models and processed datasets a
 
 These scripts process raw physiological/EEG data to generate trained XGBoost models (`.json`) and aggregated CSV datasets.
 
-**Generate the Simple Stress Model**
-
-Input: `/E4`  
-Output: `stress_simple_model.json` (required for Phase 2)
-
-```bash
-python make_simple_stress_model.py
-```
-
 **Generate the EEG Stress Dataset & Model**
 
-Input: `/EEGStress`  
-Outputs: `stress_model.json`, `Original_Dataset_Stress.csv`
+Input: `/EDMA`  
+Outputs: `stress_model.json`, `Original_Dataset_EDMA.csv`
 
 ```bash
 python make_stress_model.py
 ```
 
-**Generate Fatigue & Workload Models (Optional)**
+**Generate Fatigue & Workload Models**
 
 Inputs: `/FAS`, `/WAUC`  
 Outputs: `fatigue_model.json`, workload demand models (e.g., `mental_demand_model.json`)
@@ -100,11 +90,11 @@ python make_workload_model.py
 
 ### Phase 2: Preprocess Mental Workload Data
 
-These scripts require the `stress_simple_model.json` generated in Phase 1.
+These scripts require the `stress_model.json` generated in Phase 1.
 
 **Preprocess MW1 Dataset**
 
-Input: `/MentalWorkloadEEG`, `stress_simple_model.json`  
+Input: `/MentalWorkloadEEG`, `stress_model.json`  
 Output: `EEG_Dataset_MW1.csv`
 
 ```bash
@@ -113,7 +103,7 @@ python preprocess_mw1.py
 
 **Preprocess MW2 Dataset**
 
-Input: `/MentalWorkloadEEG`, `stress_simple_model.json`  
+Input: `/MentalWorkloadEEG`, `stress_model.json`  
 Output: `EEG_Dataset_MW2.csv`
 
 ```bash
@@ -122,12 +112,12 @@ python preprocess_mw2.py
 
 ### Phase 3: Synthetic Data Generation & Evaluation
 
-Once datasets such as `Original_Dataset_Stress.csv`, `EEG_Dataset_MW1.csv`, etc. exist, run the following:
+Once datasets such as `Original_Dataset_EDMA.csv`, `EEG_Dataset_MW1.csv`, etc. exist, run the following:
 
 **Generate Synthetic Stress Data (Correlation-Based)**
 
-Input: `Original_Dataset_Stress.csv`  
-Output: `Synthetic_Aggregated_Stress.csv` + plots
+Input: `Original_Dataset_EDMA.csv`  
+Output: `Synthetic_Aggregated_EDMA.csv` + plots
 
 ```bash
 python generate_stress.py
@@ -135,8 +125,8 @@ python generate_stress.py
 
 **Generate Synthetic Stress Data (GAN-Based)**
 
-Input: `Original_Dataset_Stress.csv`  
-Output: `Synthetic_Aggregated_Stress_GAN.csv` + plots
+Input: `Original_Dataset_EDMA.csv`  
+Output: `Synthetic_Aggregated_EDMA_GAN.csv` + plots
 
 ```bash
 python GAN.py
