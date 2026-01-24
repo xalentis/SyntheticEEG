@@ -16,7 +16,6 @@ warnings.simplefilter(action='ignore', category=FutureWarning)
 mne.set_log_level(verbose="WARNING")
 np.random.seed(42)
 
-
 INPUT_DIR = Path("FAS")
 OUTPUT_MODEL = Path("fatigue_model.json")
 CHANNELS_LIST: List[str] = ["Fp1", "C3", "P7", "O1", "Fp2", "C4", "P8", "O2"]

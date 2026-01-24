@@ -17,8 +17,8 @@ warnings.simplefilter(action="ignore", category=FutureWarning)
 mne.set_log_level(verbose="WARNING")
 np.random.seed(42)
 
-INPUT_DIR = Path("EEGStress")
-OUTPUT_CSV = Path("Original_Dataset_Stress.csv")
+INPUT_DIR = Path("EDMA")
+OUTPUT_CSV = Path("Original_Dataset_EDMA.csv")
 OUTPUT_MODEL = Path("stress_model.json")
 
 CHANNELS_TO_PICK: List[str] = [
