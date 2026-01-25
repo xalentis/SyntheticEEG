@@ -44,30 +44,13 @@ Install the required libraries (including pyarrow for reading Parquet files):
 pip install numpy pandas matplotlib seaborn scikit-learn xgboost scipy mne mne-icalabel torch pingouin scikit-bio pyarrow
 ```
 
-## Data Directory Structure
-
-The scripts depend on the following directory layout at your project root:
-
-```
-/Project_Root
-│
-├── /EDMA                 # Required for make_stress_model.py
-├── /FAS                  # Required for make_fatigue_model.py
-├── /MentalWorkloadEEG    # Required for preprocess_mw1.py & preprocess_mw2.py
-├── /WAUC                 # Required for make_workload_model.py
-│
-└── [Python Scripts]
-```
-
-Ensure these folders contain the corresponding raw EEG/physiological datasets.
-
 ## Execution Sequence
 
 Run the scripts in the order below to ensure all models and processed datasets are produced correctly.
 
-### Phase 1: Train Base Classifiers
+### Phase 1: Train Base Classifier
 
-These scripts process raw physiological/EEG data to generate trained XGBoost models (`.json`) and aggregated CSV datasets.
+These scripts process raw physiological/EEG data to generate trained XGBoost stress model (`.json`) and aggregated CSV datasets.
 
 **Generate the EEG Stress Dataset & Model**
 
@@ -76,16 +59,6 @@ Outputs: `stress_model.json`, `Original_Dataset_EDMA.csv`
 
 ```bash
 python make_stress_model.py
-```
-
-**Generate Fatigue & Workload Models**
-
-Inputs: `/FAS`, `/WAUC`  
-Outputs: `fatigue_model.json`, workload demand models (e.g., `mental_demand_model.json`)
-
-```bash
-python make_fatigue_model.py
-python make_workload_model.py
 ```
 
 ### Phase 2: Preprocess Mental Workload Data
@@ -155,5 +128,5 @@ python generate_sam.py
 After Phase 3 completes, the project directory will contain:
 
 - **CSVs:** Original and synthetic aggregated datasets
-- **JSONs:** Trained XGBoost models
+- **JSON:** Trained XGBoost model
 - **PNGs:** Visualization plots (distribution comparisons, correlation matrices, PCA eigenspectra, classifier performance, etc.)
