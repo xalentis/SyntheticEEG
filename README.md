@@ -38,36 +38,50 @@ source venv/bin/activate
 
 ## Install Dependencies
 
-Install the required libraries (including pyarrow for reading Parquet files):
+Install the required libraries:
 
 ```bash
-pip install numpy pandas matplotlib seaborn scikit-learn xgboost scipy mne mne-icalabel torch pingouin scikit-bio pyarrow
+pip install -r requirements.txt
 ```
 
 ## Execution Sequence
 
 Run the scripts in the order below to ensure all models and processed datasets are produced correctly.
 
-### Phase 1: Train Base Classifier
+### Phase 1: Train Base Stress Classifier
 
-These scripts process raw physiological/EEG data to generate trained XGBoost stress model (`.json`) and aggregated CSV datasets.
-
-**Generate the EEG Stress Dataset & Model**
-
-Input: `/EDMA`  
-Outputs: `stress_model.json`, `Original_Dataset_EDMA.csv`
+Input: `/E4`  
+Outputs: `simple_stress_model.json`
 
 ```bash
-python make_stress_model.py
+python make_simple_stress_model.py
 ```
 
-### Phase 2: Preprocess Mental Workload Data
+### Phase 2: Preprocess Data
 
-These scripts require the `stress_model.json` generated in Phase 1.
+These scripts require the `simple_stress_model.json` generated in Phase 1.
+
+**Preprocess EDMA Dataset**
+
+Input: `/EDMA`
+Output: `EEG_Dataset_EDMA.csv`, 'stress_model.json'
+
+```bash
+python preprocess_edma.py
+```
+
+**Preprocess SAM Dataset**
+
+Input: `/SAM`, `stress_model.json`  
+Output: `EEG_Dataset_SAM.csv`
+
+```bash
+python preprocess_sam.py
+```
 
 **Preprocess MW1 Dataset**
 
-Input: `/MentalWorkloadEEG`, `stress_model.json`  
+Input: `/MentalWorkloadEEG`, `simple_stress_model.json`  
 Output: `EEG_Dataset_MW1.csv`
 
 ```bash
@@ -76,7 +90,7 @@ python preprocess_mw1.py
 
 **Preprocess MW2 Dataset**
 
-Input: `/MentalWorkloadEEG`, `stress_model.json`  
+Input: `/MentalWorkloadEEG`, `simple_stress_model.json`  
 Output: `EEG_Dataset_MW2.csv`
 
 ```bash
@@ -87,40 +101,15 @@ python preprocess_mw2.py
 
 Once datasets such as `Original_Dataset_EDMA.csv`, `EEG_Dataset_MW1.csv`, etc. exist, run the following:
 
-**Generate Synthetic Stress Data (Correlation-Based)**
-
-Input: `Original_Dataset_EDMA.csv`  
-Output: `Synthetic_Aggregated_EDMA.csv` + plots
-
 ```bash
-python generate_stress.py
-```
-
-**Generate Synthetic Stress Data (GAN-Based)**
-
-Input: `Original_Dataset_EDMA.csv`  
-Output: `Synthetic_Aggregated_EDMA_GAN.csv` + plots
-
-```bash
-python GAN.py
-```
-
-**Generate Synthetic Mental Workload Data**
-
-Inputs: `EEG_Dataset_MW1.csv`, `EEG_Dataset_MW2.csv`  
-Output: Synthetic datasets for MW1/MW2 + plots
-
-```bash
-python generate_mw.py
-```
-
-**Generate Synthetic SAM Data**
-
-Input: `EEG_Dataset_SAM.csv`  
-Output: `Synthetic_Aggregated_SAM.csv` + plots
-
-```bash
-python generate_sam.py
+python synthetic_sam.py
+python synthetic_edma.py
+python synthetic_mw1.py
+python synthetic_mw2.py
+python synthetic_gan.py
+python synthetic_vae.py
+python benchmark.py
+python threshold_sensitivity_analysis.py
 ```
 
 ## Outputs
@@ -128,5 +117,5 @@ python generate_sam.py
 After Phase 3 completes, the project directory will contain:
 
 - **CSVs:** Original and synthetic aggregated datasets
-- **JSON:** Trained XGBoost model
+- **JSONs:** Trained XGBoost models
 - **PNGs:** Visualization plots (distribution comparisons, correlation matrices, PCA eigenspectra, classifier performance, etc.)
